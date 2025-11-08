@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Survive the Dungeon</title>
+<style>
+:root{--bg:#0b0b0b;--accent:#8b2b2b;--door:#2b2b2b;--floor:#0f0f0f}
+html,body{height:100%;margin:0;background:var(--bg);font-family:system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial}
+.stage{width:100%;height:100vh;display:flex;align-items:center;justify-content:center;padding:10px;box-sizing:border-box}
+.screen{width:100%;max-width:900px;height:100%;max-height:600px;background:linear-gradient(#050505,#111);border-radius:12px;overflow:hidden;position:relative;box-shadow:0 10px 40px rgba(0,0,0,0.7)}
+.hud{position:absolute;left:16px;top:12px;color:#ddd;font-weight:600;z-index:50}
+.hud .level{font-size:18px}
+.hud .name{font-size:14px;opacity:0.9}
+.menu{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:linear-gradient(rgba(0,0,0,0.6),rgba(0,0,0,0.3));z-index:60}
+.title{font-size:28px;color:#fff;letter-spacing:2px}
+.subtitle{color:#bbb;font-size:14px}
+.choices{display:flex;gap:12px}
+button{background:var(--accent);border:none;padding:12px 18px;border-radius:10px;color:#fff;font-weight:700;min-width:110px}
+button.secondary{background:#444}
+.view{position:relative;width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding-bottom:48px;box-sizing:border-box}
+.torch{position:absolute;top:10px;left:50%;transform:translateX(-50%);text-align:center;color:#ccc;opacity:0.9}
+.corridor{width:100%;height:72%;display:flex;align-items:flex-end;justify-content:center;gap:22px;padding:22px;box-sizing:border-box}
+.door{width:28%;height:78%;background:linear-gradient(#2b2b2b,#111);border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;border:4px solid rgba(0,0,0,0.4);box-shadow:inset 0 -30px 40px rgba(0,0,0,0.7)}
+.door .knob{position:absolute;right:18px;top:48%;width:14px;height:14px;border-radius:50%;background:gold}
+.door .label{position:absolute;bottom:8px;color:#ddd;font-weight:700;opacity:0.9}
+.door:active{transform:translateY(3px)}
+.center-view{position:absolute;left:50%;transform:translateX(-50%);bottom:10%;width:40%;height:40%;pointer-events:none;mix-blend-mode:screen}
+.vignette{position:absolute;inset:0;border-radius:8px;box-shadow:inset 0 0 120px 30px rgba(0,0,0,0.95);}
+.overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:120;pointer-events:none}
+.overlay.hidden{display:none}
+.death-card{background:rgba(0,0,0,0.85);border:3px solid #440000;padding:22px;border-radius:10px;color:#fff;max-width:86%;text-align:center}
+.death-card h1{margin:0 0 8px;font-size:20px;color:#ffdddd}
+.death-card p{margin:0 0 12px;color:#ccc}
+.continue{background:#333;border:none;padding:10px 14px;border-radius:8px;color:#fff;font-weight:700}
+.controls{position:absolute;right:16px;bottom:12px;color:#bbb;font-size:13px;z-index:50}
+@media (max-width:600px){.door{width:28%} .screen{max-height:480px}}
+</style>
+</head>
+<body>
+<div class="stage">
+<div class="screen" id="screen">
+  <div class="hud"><div class="level">Level: <span id="level">1</span></div><div class="name">Character: <span id="charName">None</span></div></div>
+  
+  <div class="menu" id="menu">
+    <div class="title">SURVIVE THE DUNGEON</div>
+    <div class="subtitle">Choose your character</div>
+    <div class="choices">
+      <button id="chooseMale">Male</button>
+      <button id="chooseFemale">Female</button>
+    </div>
+    <div style="height:8px"></div>
+    <button id="startBtn">Start</button>
+    <div style="height:6px"></div>
+    <button class="secondary" id="instructions">Instructions</button>
+  </div>
+
+  <div class="view hidden" id="gameView">
+    <div class="torch" id="torch">The dungeon is silent... choose a door.</div>
+    <div class="corridor" id="corridor"></div>
+    <div class="center-view"><div class="vignette"></div></div>
+  </div>
+
+  <div class="overlay hidden" id="overlay">
+    <div class="death-card" id="deathCard">
+      <h1 id="deathTitle">You died</h1>
+      <p id="deathText">A trap claimed you.</p>
+      <button class="continue" id="continueBtn">Continue</button>
+    </div>
+  </div>
+
+  <div class="controls">Tap a door to choose • Portrait voice lines use browser speech</div>
+</div>
+</div>
+
+<script>
+const menu = document.getElementById('menu');
+const gameView = document.getElementById('gameView');
+const corridor = document.getElementById('corridor');
+const overlay = document.getElementById('overlay');
+const deathTitle = document.getElementById('deathTitle');
+const deathText = document.getElementById('deathText');
+const contBtn = document.getElementById('continueBtn');
+const levelEl = document.getElementById('level');
+const charNameEl = document.getElementById('charName');
+
+let state = { level:1, character:null, alive:true, correctDoor:0, doorCount:3 };
+
+const maleLines = ["What is this place?","I need to stay calm.","No, not this one..."];
+const femaleLines = ["Where am I?","Keep moving.","This won't end well..."];
+
+function speak(line){
+  if(!('speechSynthesis' in window)) return;
+  const msg = new SpeechSynthesisUtterance(line);
+  msg.pitch = 1 + Math.random()*0.2 - 0.1;
+  msg.rate = 0.95 + Math.random()*0.1;
+  window.speechSynthesis.cancel();
+  window.speechSynthesis.speak(msg);
+}
+
+document.getElementById('chooseMale').addEventListener('click', ()=>{
+  state.character='Male'; charNameEl.textContent='Male'; speak(maleLines[0]);
+});
+document.getElementById('chooseFemale').addEventListener('click', ()=>{
+  state.character='Female'; charNameEl.textContent='Female'; speak(femaleLines[0]);
+});
+
+document.getElementById('startBtn').addEventListener('click', ()=>{
+  if(!state.character){ alert('Please choose a character first.'); return; }
+  menu.classList.add('hidden'); gameView.classList.remove('hidden'); startLevel();
+});
+document.getElementById('instructions').addEventListener('click', ()=>{
+  alert('Tap a door to choose. One door leads forward, others kill you with different death scenes. Character lines use your browser\'s speech synthesis. Designed for mobile landscape.');
+});
+
+function startLevel(){
+  state.alive=true;
+  levelEl.textContent=state.level;
+  state.doorCount=Math.min(4, 2+Math.floor(state.level/2));
+  state.correctDoor=Math.floor(Math.random()*state.doorCount);
+  renderDoors(state.doorCount);
+  const lines = state.character==='Male'?maleLines:femaleLines;
+  speak(lines[Math.floor(Math.random()*lines.length)]);
+}
+
+function renderDoors(n){
+  corridor.innerHTML='';
+  for(let i=0;i<n;i++){
+    const d=document.createElement('div');
+    d.className='door'; d.dataset.index=i;
+    d.innerHTML=`<div class="knob"></div><div class="label">Door ${i+1}</div>`;
+    d.addEventListener('click',onDoorClicked);
+    d.addEventListener('touchstart',onDoorClicked);
+    corridor.appendChild(d);
+  }
+}
+
+function onDoorClicked(e){ if(!state.alive) return; const idx=parseInt(e.currentTarget.dataset.index); chooseDoor(idx); }
+
+function chooseDoor(idx){
+  flashScreen();
+  if(idx===state.correctDoor){ state.level+=1; showSuccessThen(()=>{startLevel();}); }
+  else{ state.alive=false; const deathType=chooseDeathType(); showDeath(deathType);}
+}
+
+function showSuccessThen(cb){
+  overlay.classList.remove('hidden'); deathTitle.textContent='You survived this room'; deathText.textContent='Hurry on...';
+  contBtn.textContent='Continue';
+  const line = state.character==='Male'?'Yes. Move on.':'I made it... for now.';
+  speak(line);
+  contBtn.onclick=()=>{ overlay.classList.add('hidden'); cb(); };
+}
+
+function chooseDeathType(){ const types=['spikes','monster','guillotine','gas']; const idx=Math.floor(Math.random()*Math.min(types.length,state.level+1))%types.length; return types[idx]; }
+
+function showDeath(type){
+  overlay.classList.remove('hidden'); overlay.style.pointerEvents='auto'; contBtn.style.pointerEvents='auto';
+  switch(type){
+    case 'spikes': deathTitle.textContent='Impaled'; deathText.textContent='Spikes shot out from the walls and... it\'s over.'; speak(state.character==='Male'?'Oh no—get off!':'No... not like this!'); break;
+    case 'monster': deathTitle.textContent='A monstrous maw'; deathText.textContent='Something rose from the floor and dragged you away.'; speak(state.character==='Male'?'AAAH!':'Please—no!'); break;
+    case 'guillotine': deathTitle.textContent='Crushed'; deathText.textContent='A heavy blade fell from above.'; speak(state.character==='Male'?'Watch out!':'I can\'t...'); break;
+    case 'gas': deathTitle.textContent='Suffocated'; deathText.textContent='Poisonous gas filled the chamber.'; speak(state.character==='Male'?'I can\'t breathe...':'My head—'); break;
+    default: deathTitle.textContent='You died'; deathText.textContent='An unknown fate.';
+  }
+  contBtn.textContent='Respawn (try again)';
+  contBtn.onclick=()=>{ overlay.classList.add('hidden'); state.level=Math.max(1,Math.floor(state.level/2)); startLevel(); };
+}
+
+function flashScreen(){ const flash=document.createElement('div'); flash.style.position='absolute'; flash.style.inset='0'; flash.style.background='rgba(255,255,255,0.06)'; flash.style.zIndex=140; screen.appendChild(flash); setTimeout(()=>flash.remove(),120); }
+
+(function ambientFlicker(){ const torch=document.getElementById('torch'); setInterval(()=>{ torch.style.opacity=(0.75+Math.random()*0.25).toString(); },800); })();
+
+document.addEventListener('keydown', e=>{ if(menu.classList.contains('hidden')){ if(e.key>='1'&&e.key<='9'){ const i=parseInt(e.key)-1; const doors=corridor.querySelectorAll('.door'); if(doors[i]) doors[i].click();}}});
+setTimeout(()=>{if(state.character) speak('Ready when you are.');},1200);
+</script>
+</body>
+</html>
